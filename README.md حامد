@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<!-- منع جوجل من محاولة ترجمة الصفحة وتأخير كود الأنميشن -->
+<meta name="google" content="notranslate">
+<title>ثقب أسود جافا سكربت</title>
+<style>
+  html, body { margin:0; padding:0; overflow:hidden; background:#000; }
+  canvas { display:block; }
+  #label {
+    position:absolute; top:6%; left:50%; transform:translateX(-50%);
+    color:#fff; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; text-align:center;
+    z-index:10; pointer-events:none;
+  }
+  #label h1 { font-size: clamp(22px, 4vw, 40px); margin:0; font-weight:600; letter-spacing:0.5px; }
+  #label .tag { font-size:11px; letter-spacing:4px; color:#7fd8d0; margin-top:14px; }
+  #label .badge {
+    display:inline-block; margin-top:8px; font-size:10px; color:#9be;
+    border:1px solid rgba(150,200,220,0.4); border-radius:12px; padding:3px 12px;
+    background: rgba(60,120,140,0.12);
+  }
+</style>
+</head>
+<body>
+<div id="label">
+  <h1>ثقب أسود جافا سكربت</h1>
+  <div class="tag">تـفـرد مـسـتـقـر</div>
+  <div class="badge">مظلل التنامي العلمي</div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+let scene, camera, renderer, clock;
+let coreGroup, diskMesh, streaks, starField;
+
+init();
+animate();
+
+function init() {
+  scene = new THREE.Scene();
+  clock = new THREE.Clock();
+
+  camera = new THREE.PerspectiveCamera(45, window.innerWidth/window.innerHeight, 0.1, 200);
+  camera.position.set(0, 5.5, 11);
+  camera.lookAt(0, 0, 0);
+
+  renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  document.body.appendChild(renderer.domElement);
+
+  starField = buildStars();
+  scene.add(starField);
+
+  coreGroup = new THREE.Group();
+  scene.add(coreGroup);
+
+  const coreMat = new THREE.MeshBasicMaterial({ color: 0x000000 });
+  const core = new THREE.Mesh(new THREE.SphereGeometry(1.6, 64, 64), coreMat);
+  coreGroup.add(core);
+
+  const auraMat = new THREE.ShaderMaterial({
+    uniforms: { uColor: { value: new THREE.Color(0xffdca8) } },
+    vertexShader: `
+      varying vec3 vNormal;
+      varying vec3 vViewDir;
+      void main() {
+        vNormal = normalize(normalMatrix * normal);
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        vViewDir = normalize(-mvPos.xyz);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: `
+      varying vec3 vNormal;
+      varying vec3 vViewDir;
+      uniform vec3 uColor;
+      void main() {
+        float rim = 1.0 - max(dot(vNormal, vViewDir), 0.0);
+        rim = pow(rim, 2.5);
+        gl_FragColor = vec4(uColor, rim * 0.9);
+      }
+    `,
+    transparent: true,
+    side: THREE.BackSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  coreGroup.add(new THREE.Mesh(new THREE.SphereGeometry(1.75, 64, 64), auraMat));
+
+  const diskGeo = new THREE.RingGeometry(1.9, 7.2, 256, 32);
+  const diskMaterial = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uInner: { value: 1.9 },
+      uOuter: { value: 7.2 }
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      varying float vDist;
+      void main() {
+        vUv = uv;
+        vDist = length(position.xy);
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: `
+      varying vec2 vUv;
+      varying float vDist;
+      uniform float uTime;
+      uniform float uInner;
+      uniform float uOuter;
+
+      float hash(vec2 p) {
+        return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5453);
+      }
+      float noise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        float a = hash(i);
+        float b = hash(i + vec2(1.0,0.0));
+        float c = hash(i + vec2(0.0,1.0));
+        float d = hash(i + vec2(1.0,1.0));
+        vec2 u = f*f*(3.0-2.0*f);
+        return mix(a,b,u.x) + (c-a)*u.y*(1.0-u.x) + (d-b)*u.x*u.y;
+      }
+
+      void main() {
+        float t = (vDist - uInner) / (uOuter - uInner);
+        float angle = atan(vUv.y - 0.5, vUv.x - 0.5);
+
+        float swirl = angle * 3.0 + uTime * (2.2 - t * 1.8) + vDist * 1.5;
+        float n = noise(vec2(swirl * 2.0, vDist * 3.0 - uTime * 0.6));
+        float bands = noise(vec2(swirl * 6.0, vDist * 10.0));
+
+        vec3 gold = vec3(1.0, 0.65, 0.2);
+        vec3 white = vec3(1.0, 0.95, 0.85);
+        vec3 blue = vec3(0.35, 0.55, 0.95);
+        vec3 deepBlue = vec3(0.08, 0.1, 0.25);
+
+        vec3 color;
+        if (t < 0.15) {
+          color = mix(gold, white, t / 0.15);
+        } else if (t < 0.45) {
+          color = mix(white, blue, (t - 0.15) / 0.3);
+        } else {
+          color = mix(blue, deepBlue, (t - 0.45) / 0.55);
+        }
+
+        float brightness = (0.5 + 0.5 * bands) * (1.0 - t * 0.5);
+        float edgeFade = smoothstep(0.0, 0.06, t) * (1.0 - smoothstep(0.85, 1.0, t));
+
+        gl_FragColor = vec4(color * brightness * 1.4, edgeFade * (0.55 + 0.45 * n));
+      }
+    `,
+    transparent: true,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+
+  diskMesh = new THREE.Mesh(diskGeo, diskMaterial);
+  diskMesh.rotation.x = Math.PI / 2 - 0.15;
+  coreGroup.add(diskMesh);
+
+  streaks = buildStreaks(900);
+  coreGroup.add(streaks);
+
+  window.addEventListener('resize', onResize);
+}
+
+function buildStars() {
+  const count = 3000;
+  const positions = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) {
+    const r = 40 + Math.random() * 60;
+    const theta = Math.random() * Math.PI * 2;
+    const phi = Math.acos(2 * Math.random() - 1);
+    positions[i*3]     = r * Math.sin(phi) * Math.cos(theta);
+    positions[i*3 + 1] = r * Math.cos(phi);
+    positions[i*3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  const mat = new THREE.PointsMaterial({ color: 0xffffff, size: 0.06, transparent: true, opacity: 0.75 });
+  return new THREE.Points(geo, mat);
+}
+
+function buildStreaks(count) {
+  const geo = new THREE.CylinderGeometry(0.008, 0.012, 0.5, 3);
+  geo.rotateX(Math.PI / 2);
+  const mat = new THREE.MeshBasicMaterial({ color: 0xbfe3ff, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false });
+  const mesh = new THREE.InstancedMesh(geo, mat, count);
+
+  const data = [];
+  const dummy = new THREE.Object3D();
+  for (let i = 0; i < count; i++) {
+    const radius = 2.0 + Math.random() * 5.0;
+    const angle = Math.random() * Math.PI * 2;
+    const speed = 0.6 / Math.sqrt(radius);
+    const tilt = (Math.random() - 0.5) * 0.25;
+    data.push({ radius, angle, speed, tilt });
+  }
+  mesh.userData.orbitData = data;
+  mesh.userData.dummy = dummy;
+  return mesh;
+}
+
+function updateStreaks(mesh, dt, elapsed) {
+  const data = mesh.userData.orbitData;
+  const dummy = mesh.userData.dummy;
+  for (let i = 0; i < data.length; i++) {
+    const d = data[i];
+    d.angle += d.speed * dt;
+    const x = Math.cos(d.angle) * d.radius;
+    const z = Math.sin(d.angle) * d.radius;
+    const y = Math.sin(d.angle * 3.0 + d.radius) * d.tilt;
+    dummy.position.set(x, y, z);
+    dummy.rotation.set(Math.PI/2 - 0.15, 0, d.angle + Math.PI/2);
+    dummy.scale.setScalar(0.6 + 0.5 * Math.sin(d.radius * 2.0));
+    dummy.updateMatrix();
+    mesh.setMatrixAt(i, dummy.matrix);
+  }
+  mesh.instanceMatrix.needsUpdate = true;
+}
+
+function onResize() {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+}
+
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = clock.getDelta();
+  const elapsed = clock.getElapsedTime();
+
+  diskMesh.material.uniforms.uTime.value = elapsed;
+  updateStreaks(streaks, dt, elapsed);
+
+  coreGroup.rotation.y += dt * 0.03;
+  starField.rotation.y += dt * 0.002;
+
+  camera.position.x = Math.sin(elapsed * 0.05) * 11;
+  camera.position.z = Math.cos(elapsed * 0.05) * 11;
+  camera.lookAt(0, 0, 0);
+
+  renderer.render(scene, camera);
+}
+</script>
+</body>
+</html>
